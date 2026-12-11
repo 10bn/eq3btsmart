@@ -3,7 +3,7 @@ from .python_eq3bt.eq3bt.eq3btsmart import Mode
 from homeassistant.components.climate import HVACMode
 from enum import Enum
 
-DOMAIN = "dbuezas_eq3btsmart"
+DOMAIN = "tenbn_eqiva"
 from homeassistant.components.climate.const import (
     PRESET_AWAY,
     PRESET_BOOST,

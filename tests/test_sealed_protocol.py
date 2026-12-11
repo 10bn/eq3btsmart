@@ -12,7 +12,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESCCM
 root = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location(
     "sealed_protocol",
-    root / "custom_components/dbuezas_eq3btsmart/sealed_protocol.py",
+    root / "custom_components/tenbn_eqiva/sealed_protocol.py",
 )
 protocol = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(protocol)

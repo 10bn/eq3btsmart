@@ -2,7 +2,7 @@ set_away_until:
   name: Set Away until
   target:
     device:
-      integration: dbuezas_eq3btsmart
+      integration: tenbn_eqiva
       model: CC-RT-BLE-EQ
   fields:
     away_until:
@@ -26,7 +26,7 @@ set_schedule:
   name: Set EQ3 Schedule
   target:
     device:
-      integration: dbuezas_eq3btsmart
+      integration: tenbn_eqiva
       model: CC-RT-BLE-EQ
   fields:
     days:
