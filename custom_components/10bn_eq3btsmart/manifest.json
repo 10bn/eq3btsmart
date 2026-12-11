@@ -1,6 +1,6 @@
 {
-  "domain": "tenbn_eqiva",
-  "name": "Eqiva sealed (10bn)",
+  "domain": "10bn_eq3btsmart",
+  "name": "eQ-3 Bluetooth Smart Thermostats (10bn)",
   "documentation": "https://github.com/10bn/eq3btsmart",
   "issue_tracker": "https://github.com/10bn/eq3btsmart/issues",
   "requirements": [
@@ -17,7 +17,7 @@
     "bleak",
     "eq3bt"
   ],
-  "version": "6.4.0-alpha.4",
+  "version": "6.4.0-alpha.5",
   "config_flow": true,
   "quality_scale": "platinum",
   "bluetooth": []
