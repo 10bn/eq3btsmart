@@ -38,12 +38,27 @@ def nonce(session: bytes, counter: int, direction: int) -> bytes:
     return session + counter.to_bytes(2, "little") + bytes((direction, 0, 0))
 
 
-def command_frame(key: bytes, session: bytes, seq: int, value: bytes) -> bytes:
-    """Encode the short commands the integration supports."""
-    if not 1 <= len(value) <= 8:
-        raise ValueError("Invalid short command length")
+def command_frames(key: bytes, session: bytes, seq: int, value: bytes) -> tuple[bytes, ...]:
+    """Seal both short and staged thermostat commands."""
+    if not 1 <= len(value) <= 16:
+        raise ValueError("Invalid command length")
     cipher = AESCCM(key, tag_length=4).encrypt(nonce(session, seq, 0), value, None)
-    return b"\x55" + seq.to_bytes(2, "little") + cipher[-4:] + bytes((len(value),)) + cipher[:-4]
+    ct, tag = cipher[:-4], cipher[-4:]
+    header = seq.to_bytes(2, "little") + tag + bytes((len(value),))
+    if len(value) <= 8:
+        return (b"\x55" + header + ct,)
+    return tuple(
+        bytes((0x57, i, len(ct[i:i+13]))) + ct[i:i+13]
+        for i in range(0, len(ct), 13)
+    ) + (b"\x58" + header,)
+
+
+def command_frame(key: bytes, session: bytes, seq: int, value: bytes) -> bytes:
+    """Compatibility helper for a single short frame."""
+    frames = command_frames(key, session, seq, value)
+    if len(frames) != 1:
+        raise ValueError("Command needs staging")
+    return frames[0]
 
 
 def reply_part(key: bytes, session: bytes, raw: bytes):
@@ -93,6 +108,6 @@ def advertisement(key: bytes, mac: str, raw: bytes):
 
 
 def encode_target(temp: float) -> bytes:
-    if not 5 <= temp <= 29.5 or temp * 2 != int(temp * 2):
-        raise ValueError("Expected 5.0–29.5 °C in half-degree steps")
+    if not 4.5 <= temp <= 30 or temp * 2 != int(temp * 2):
+        raise ValueError("Expected 4.5–30 °C in half-degree steps")
     return bytes((0x41, int(temp * 2)))

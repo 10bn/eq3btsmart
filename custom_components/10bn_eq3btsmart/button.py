@@ -3,6 +3,8 @@ import datetime
 from .python_eq3bt.eq3bt.structures import (
     HOUR_24_PLACEHOLDER,
 )
+from .sealed import SealedThermostat
+from .sealed_controls import buttons
 from .const import CONF_DEBUG_MODE, DOMAIN
 import logging
 
@@ -80,6 +82,9 @@ async def async_setup_entry(
 ) -> None:
     """Add sensors for passed config_entry in HA."""
     eq3 = hass.data[DOMAIN][config_entry.entry_id]
+    if isinstance(eq3, SealedThermostat):
+        async_add_entities(buttons(eq3))
+        return
     debug_mode = config_entry.options.get(CONF_DEBUG_MODE, False)
     new_devices = [FetchScheduleButton(eq3)]
     async_add_entities(new_devices)

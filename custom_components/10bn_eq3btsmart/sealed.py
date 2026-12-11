@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections import defaultdict
 from datetime import timedelta
 from time import monotonic
@@ -21,10 +22,12 @@ from homeassistant.helpers.entity import DeviceInfo, EntityCategory
 from homeassistant.helpers.event import async_track_time_interval
 
 from .const import DOMAIN
-from .sealed_protocol import BTHOME, REPLY, WRITE, advertisement, command_frame, encode_target, reply_part
+from .sealed_protocol import BTHOME, REPLY, WRITE, advertisement, command_frames, encode_target, reply_part
+from .setting_ops import DAYS, decode_schedule, encode_schedule, unpack_settings, write_setting
 
 CONF_BINDKEY = "bindkey"
 FRESH_SECONDS = 90
+_LOGGER = logging.getLogger(__name__)
 
 
 class SealedThermostat:
@@ -41,6 +44,10 @@ class SealedThermostat:
         self.source = None
         self._listeners = set()
         self._writes = asyncio.Lock()
+        self.settings = {}
+        self.schedules = {}
+        self._discovery_read_started = False
+        self._startup_task = None
 
     @property
     def device_info(self):
@@ -64,6 +71,8 @@ class SealedThermostat:
         def stop():
             stop_scanner()
             stop_timer()
+            if self._startup_task is not None:
+                self._startup_task.cancel()
 
         return stop
 
@@ -102,20 +111,38 @@ class SealedThermostat:
         self.source = data.source
         self._last_seen[group] = monotonic()
         self._publish()
+        if group == "numbers" and not self._discovery_read_started:
+            self._discovery_read_started = True
+            self._startup_task = self.hass.async_create_background_task(
+                self._load_initial_settings(), "Eqiva initial settings",
+            )
+
+    async def _load_initial_settings(self):
+        # Do not all connect at the same instant during a Home Assistant boot.
+        await asyncio.sleep(2 + int(self.mac[-2:], 16) % 8)
+        try:
+            await self.refresh_settings()
+        except HomeAssistantError as err:
+            _LOGGER.debug("Initial Eqiva settings not read: %s", err)
 
     async def command(self, value: bytes, validator):
+        async def change(send):
+            return await send(value, validator)
+        return await self.transaction(change)
+
+    async def transaction(self, action):
         if not self.fresh("numbers"):
             raise HomeAssistantError("No recent authenticated Eqiva measurements")
         try:
-            async with asyncio.timeout(35):
+            async with asyncio.timeout(65):
                 async with self._writes:
-                    return await self._exchange(value, validator)
+                    return await self._exchange(action)
         except Exception as err:
             raise HomeAssistantError(
                 f"Eqiva command was not confirmed ({type(err).__name__})"
             ) from err
 
-    async def _exchange(self, value, validator):
+    async def _exchange(self, action):
         dev = bluetooth.async_ble_device_from_address(self.hass, self.mac, connectable=True)
         if dev is None:
             raise RuntimeError("No active Bluetooth route")
@@ -136,33 +163,132 @@ class SealedThermostat:
                     session = await queue.get()
                     if len(session) == 8 and session[0] not in (0x55, 0x59):
                         break
-            async with asyncio.timeout(9):
-                await client.write_gatt_char(
-                    WRITE, command_frame(self._key, session, 1, value), response=True
-                )
-                highest = -1
-                parts = bytearray()
-                while True:
-                    raw = await queue.get()
-                    if len(raw) < 8 or raw[0] not in (0x55, 0x59):
-                        continue
-                    counter, more, payload = reply_part(self._key, session, raw)
-                    if counter <= highest:
-                        continue
-                    if parts and counter != highest + 1:
+            sequence = 0
+            highest = -1
+
+            async def send(value, validator):
+                nonlocal sequence, highest
+                sequence += 1
+                while not queue.empty():
+                    queue.get_nowait()
+                async with asyncio.timeout(6):
+                    for frame in command_frames(self._key, session, sequence, value):
+                        await client.write_gatt_char(WRITE, frame, response=True)
+                    if validator is None:
+                        return None
+                    parts = bytearray()
+                    while True:
+                        raw = await queue.get()
+                        if len(raw) < 8 or raw[0] not in (0x55, 0x59):
+                            continue
+                        counter, more, payload = reply_part(self._key, session, raw)
+                        if counter <= highest:
+                            continue
+                        if parts and counter != highest + 1:
+                            parts.clear()
+                        highest = counter
+                        parts.extend(payload)
+                        if more:
+                            continue
+                        if validator(parts):
+                            return bytes(parts)
                         parts.clear()
-                    highest = counter
-                    parts.extend(payload)
-                    if more:
-                        continue
-                    if len(parts) >= 6 and parts[:2] == b"\x02\x01" and parts[4] == 4 and validator(parts):
-                        return bytes(parts)
-                    parts.clear()
+            return await action(send)
         finally:
             try:
                 await asyncio.shield(asyncio.wait_for(client.disconnect(), timeout=5))
             except Exception:
                 pass
+
+    @staticmethod
+    def status(reply):
+        return len(reply) >= 6 and reply[:2] == b"\x02\x01" and reply[4] == 4
+
+    @staticmethod
+    async def _read_settings(send):
+        return unpack_settings(await send(b"\x16", lambda r: len(r) == 15 and r[:2] == b"\x01\x16"))
+
+    async def refresh_settings(self):
+        self.settings.update(await self.transaction(self._read_settings))
+        self._publish()
+
+    async def set_setting(self, key, value, bit=None):
+        async def change(send):
+            before = await self._read_settings(send)
+            command, expected = write_setting(before, key, value, bit)
+            if before[key] != expected:
+                op = command[0]
+                await send(command, self.status if op in (0x11, 0x13, 0x14) else lambda r: r[:2] == bytes((1, op)))
+            after = await self._read_settings(send)
+            if after[key] != expected and not (key == "contrast" and expected == 0):
+                raise ValueError("Setting was not confirmed on device")
+            return after
+
+        self.settings.update(await self.transaction(change))
+        self._publish()
+
+    async def set_advert_interval(self, selection=0):
+        if selection not in (0, 1, 2, 3):
+            raise HomeAssistantError("Unknown advertising interval")
+        async def change(send):
+            if selection:
+                await send(bytes((0x22, selection)), lambda r:len(r) >= 3 and r[:2] == b"\x01\x22" and r[2] == selection)
+            reply = await send(b"\x22\x00", lambda r:len(r) >= 3 and r[:2] == b"\x01\x22" and r[2] in (1, 2, 3))
+            if selection and reply[2] != selection:
+                raise ValueError("Advertising interval was not confirmed")
+            return reply[2]
+        self.settings["advert_interval"] = await self.transaction(change)
+        self._publish()
+
+    async def set_status_flag(self, opcode, key, mask, enabled):
+        command = bytes((opcode, int(enabled), 0)) if opcode == 0x80 else bytes((opcode, int(enabled)))
+        reply = await self.command(command, lambda r: self.status(r) and bool(r[2] & mask) == enabled)
+        self.values[key] = bool(reply[2] & mask)
+        self._publish()
+
+    async def set_window(self, opened):
+        if opened:
+            await self.refresh_settings()
+            if not self.settings.get("window_minutes"):
+                raise HomeAssistantError("Refusing to open an indefinite window state; set a window duration first")
+        if self.values.get("window_open") is opened and self.fresh("flags"):
+            return
+        await self.command(bytes((0x30, int(opened))), None)
+        for _ in range(20):
+            if self.fresh("flags") and self.values.get("window_open") is opened:
+                return
+            await asyncio.sleep(.5)
+        raise HomeAssistantError("Window state not confirmed by an authenticated advertisement")
+
+    async def sync_clock(self, now):
+        if not 2000 <= now.year < 2100:
+            raise HomeAssistantError("Time is outside the thermostat range")
+        cmd = bytes((3, now.year % 100, now.month, now.day, now.hour, now.minute, now.second))
+        await self.command(cmd, self.status)
+
+    async def refresh_schedules(self):
+        async def read(send):
+            result = {}
+            for day in range(len(DAYS)):
+                packet = await send(bytes((0x20, day)), lambda r: len(r) == 16 and r[:2] == bytes((0x21, day)))
+                result[day] = decode_schedule(packet, day)
+            return result
+        self.schedules.update(await self.transaction(read))
+        self._publish()
+
+    async def set_schedule(self, day, value):
+        try:
+            command = encode_schedule(day, value)
+        except ValueError as err:
+            raise HomeAssistantError(str(err)) from err
+        async def change(send):
+            await send(command, lambda r:r[:2] == b"\x02\x02")
+            packet = await send(bytes((0x20, day)), lambda r: len(r) == 16 and r[:2] == bytes((0x21, day)))
+            if packet[2:] != command[2:]:
+                raise ValueError("Schedule was not confirmed on device")
+            return decode_schedule(packet, day)
+        self.schedules[day] = await self.transaction(change)
+        self._publish()
 
 
 class SealedEntity:
@@ -174,7 +300,7 @@ class SealedEntity:
     def __init__(self, radio, key, group):
         self.radio = radio
         self.key = key
-        self.group = group
+        self._freshness_group = group
         self._attr_unique_id = f"{radio.mac.lower()}_sealed_{key}"
         self._attr_device_info = radio.device_info
 
@@ -184,7 +310,7 @@ class SealedEntity:
 
     @property
     def available(self):
-        return self.radio.fresh(self.group) and (
+        return self.radio.fresh(self._freshness_group) and (
             self.key == "climate" or self.key in self.radio.values
         )
 
@@ -194,8 +320,8 @@ class SealedClimate(SealedEntity, ClimateEntity):
     _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_hvac_modes = [HVACMode.AUTO, HVACMode.HEAT]
     _attr_supported_features = ClimateEntityFeature.TARGET_TEMPERATURE
-    _attr_min_temp = 5
-    _attr_max_temp = 29.5
+    _attr_min_temp = 4.5
+    _attr_max_temp = 30
     _attr_target_temperature_step = 0.5
     _enable_turn_on_off_backwards_compatibility = False
 
@@ -219,13 +345,13 @@ class SealedClimate(SealedEntity, ClimateEntity):
             value = encode_target(float(kwargs[ATTR_TEMPERATURE]))
         except (ValueError, TypeError, KeyError) as err:
             raise HomeAssistantError("Invalid Eqiva target temperature") from err
-        await self.radio.command(value, lambda reply: reply[5] == value[1])
+        await self.radio.command(value, lambda reply: self.radio.status(reply) and reply[5] == value[1])
 
     async def async_set_hvac_mode(self, hvac_mode):
         if hvac_mode not in (HVACMode.AUTO, HVACMode.HEAT):
             raise HomeAssistantError("Only Auto and Manual are supported")
         mode = 1 if hvac_mode == HVACMode.HEAT else 0
-        await self.radio.command(bytes((0x40, mode << 6)), lambda reply: (reply[2] & 3) == mode)
+        await self.radio.command(bytes((0x40, mode << 6)), lambda reply: self.radio.status(reply) and (reply[2] & 3) == mode)
 
 
 class SealedSensor(SealedEntity, SensorEntity):

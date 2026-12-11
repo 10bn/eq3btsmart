@@ -136,7 +136,19 @@ to change the setpoint or switch between Auto and Manual. Home Assistant
 selects a connectable Bluetooth adapter. The link closes after the command;
 there is no unencrypted fallback.
 
-Sealed mode does not write valve percentage, schedules, the clock or firmware.
+The Marketplace build adds child lock, boost and window controls; comfort/eco
+temperatures, calibration, window and boost parameters, display options,
+descaling behavior, advertising interval, clock sync, and editing one weekday
+at a time. Setting controls use authenticated read-back and preserve paired
+parameters. Use 'Read weekly schedules' before editing. A period is written
+as `06:00=17; 22:00=21; 24:00=17` (up to seven periods, 10-minute grid).
+An explicit window-open command requires a nonzero timer. The boost valve
+percentage applies only while Boost is running. It isn't a continuous valve override.
+
+Configuration does not expose firmware flashing, key/PIN management,
+resets, turning off Bluetooth or BTHome, raw device internals, or the
+unverified holiday-end setter. The advertised Bluetooth name remains
+administered separately from this Home Assistant integration.
 Keep the original integration available until the pilot has been checked and
 avoid operating a single head from two integrations at once.
 

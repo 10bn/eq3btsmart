@@ -1,3 +1,5 @@
+from .sealed import SealedThermostat
+from .sealed_controls import SealedLock
 from .const import DOMAIN
 import logging
 
@@ -18,6 +20,9 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     eq3 = hass.data[DOMAIN][config_entry.entry_id]
+    if isinstance(eq3, SealedThermostat):
+        async_add_entities([SealedLock(eq3)])
+        return
 
     new_devices = [
         LockedSwitch(eq3),

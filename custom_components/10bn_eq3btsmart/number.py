@@ -1,4 +1,6 @@
 from datetime import timedelta
+from .sealed import SealedThermostat
+from .sealed_controls import numbers
 from .const import DOMAIN
 import logging
 
@@ -26,6 +28,9 @@ async def async_setup_entry(
 ) -> None:
     """Add sensors for passed config_entry in HA."""
     eq3 = hass.data[DOMAIN][config_entry.entry_id]
+    if isinstance(eq3, SealedThermostat):
+        async_add_entities(numbers(eq3))
+        return
 
     new_devices = [
         ComfortTemperature(eq3),

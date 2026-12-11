@@ -56,7 +56,7 @@ class ProtocolTest(unittest.TestCase):
 
     def test_validation(self):
         self.assertEqual(protocol.encode_target(21.5), b"\x41\x2b")
-        for value in (4.5, 30, 21.1, float("nan")):
+        for value in (4, 30.5, 21.1, float("nan")):
             with self.assertRaises(ValueError):
                 protocol.encode_target(value)
         for value in ("not-a-key", "de ad", "a" * 31):

@@ -30,7 +30,10 @@ PLATFORMS = [
     Platform.NUMBER,
 ]
 
-SEALED_PLATFORMS = [Platform.CLIMATE, Platform.SENSOR, Platform.BINARY_SENSOR]
+SEALED_PLATFORMS = [
+    Platform.CLIMATE, Platform.SENSOR, Platform.BINARY_SENSOR, Platform.LOCK,
+    Platform.SWITCH, Platform.NUMBER, Platform.BUTTON, Platform.SELECT, Platform.TEXT,
+]
 
 _LOGGER = logging.getLogger(__name__)
 
