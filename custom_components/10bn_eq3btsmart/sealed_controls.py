@@ -205,15 +205,6 @@ def switches(radio):
 
 
 def buttons(radio):
-    async def apply_comfort():
-        # Load the remembered preset without changing mode.
-        await radio.refresh_settings()
-        await radio.command(b"\x43", lambda r: radio.status(r) and r[5] == radio.settings["comfort_temperature"])
-
-    async def apply_eco():
-        await radio.refresh_settings()
-        await radio.command(b"\x44", lambda r: radio.status(r) and r[5] == radio.settings["eco_temperature"])
-
     async def sync():
         await radio.sync_clock(dt_util.now())
 
@@ -222,6 +213,6 @@ def buttons(radio):
         ControlButton(radio, "read_advert_interval", "Read Bluetooth advertising interval", radio.set_advert_interval),
         ControlButton(radio, "read_schedules", "Read weekly schedules", radio.refresh_schedules),
         ControlButton(radio, "sync_clock", "Sync clock", sync),
-        ControlButton(radio, "comfort_preset", "Apply comfort temperature", apply_comfort),
-        ControlButton(radio, "eco_preset", "Apply eco temperature", apply_eco),
+        ControlButton(radio, "comfort_preset", "Apply comfort temperature", lambda: radio.apply_preset("comfort_temperature")),
+        ControlButton(radio, "eco_preset", "Apply eco temperature", lambda: radio.apply_preset("eco_temperature")),
     ]

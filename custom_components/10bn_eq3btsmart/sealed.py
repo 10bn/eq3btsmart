@@ -12,17 +12,29 @@ from bleak_retry_connector import BleakClientWithServiceCache, establish_connect
 from cryptography.exceptions import InvalidTag
 from homeassistant.components import bluetooth
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass, BinarySensorEntity
-from homeassistant.components.climate import ClimateEntity, ClimateEntityFeature, HVACMode
+from homeassistant.components.climate import (
+    ATTR_HVAC_MODE,
+    PRESET_BOOST,
+    PRESET_COMFORT,
+    PRESET_ECO,
+    PRESET_NONE,
+    ClimateEntity,
+    ClimateEntityFeature,
+    HVACAction,
+    HVACMode,
+)
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
 from homeassistant.const import ATTR_TEMPERATURE, PERCENTAGE, UnitOfElectricPotential, UnitOfTemperature
 from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import CONNECTION_BLUETOOTH
 from homeassistant.helpers.entity import DeviceInfo, EntityCategory
 from homeassistant.helpers.event import async_track_time_interval
 
 from .const import DOMAIN
 from .sealed_protocol import BTHOME, REPLY, WRITE, advertisement, command_frames, encode_target, reply_part
+from .card_ops import OFF, OPEN, decode_device_info
 from .setting_ops import DAYS, decode_schedule, encode_schedule, unpack_settings, write_setting
 
 CONF_BINDKEY = "bindkey"
@@ -44,6 +56,7 @@ class SealedThermostat:
         self.source = None
         self._listeners = set()
         self._writes = asyncio.Lock()
+        self.resume_target = None
         self.settings = {}
         self.schedules = {}
         self._discovery_read_started = False
@@ -107,6 +120,9 @@ class SealedThermostat:
         if group not in ("numbers", "flags"):
             return
         self.values.update(values)
+        target = values.get("target")
+        if target is not None and OFF < target < OPEN:
+            self.resume_target = target
         self.values["rssi"] = data.rssi
         self.source = data.source
         self._last_seen[group] = monotonic()
@@ -211,6 +227,34 @@ class SealedThermostat:
     async def refresh_settings(self):
         self.settings.update(await self.transaction(self._read_settings))
         self._publish()
+        registry = dr.async_get(self.hass)
+        device = registry.async_get_device(identifiers={(DOMAIN, self.mac)})
+        if device is not None and (not device.sw_version or not device.serial_number):
+            try:
+                reply = await self.command(b"\x00", lambda r: decode_device_info(r) is not None)
+                version, serial = decode_device_info(reply)
+            except HomeAssistantError as err:
+                _LOGGER.debug("Could not read Eqiva device information: %s", err)
+            else:
+                registry.async_update_device(device.id, sw_version=version, serial_number=serial)
+
+    async def apply_preset(self, key):
+        async def change(send):
+            settings = await self._read_settings(send)
+            command = b"\x43" if key == "comfort_temperature" else b"\x44"
+            await send(command, lambda r: self.status(r) and r[5] == settings[key])
+            return settings
+
+        self.settings.update(await self.transaction(change))
+        self._publish()
+
+    async def set_mode(self, mode, target=None):
+        temp_byte = encode_target(target)[1] if target is not None else 0
+        await self.command(
+            bytes((0x40, mode << 6 | temp_byte)),
+            lambda r: self.status(r) and (r[2] & 3) == mode
+            and (not temp_byte or r[5] == temp_byte),
+        )
 
     async def set_setting(self, key, value, bit=None):
         async def change(send):
@@ -318,10 +362,14 @@ class SealedEntity:
 class SealedClimate(SealedEntity, ClimateEntity):
     _attr_name = None
     _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
-    _attr_hvac_modes = [HVACMode.AUTO, HVACMode.HEAT]
-    _attr_supported_features = ClimateEntityFeature.TARGET_TEMPERATURE
-    _attr_min_temp = 4.5
-    _attr_max_temp = 30
+    _attr_hvac_modes = [HVACMode.AUTO, HVACMode.HEAT, HVACMode.OFF]
+    _attr_preset_modes = [PRESET_NONE, PRESET_BOOST, PRESET_ECO, PRESET_COMFORT, "Open"]
+    _attr_supported_features = (
+        ClimateEntityFeature.TARGET_TEMPERATURE | ClimateEntityFeature.PRESET_MODE
+        | ClimateEntityFeature.TURN_ON | ClimateEntityFeature.TURN_OFF
+    )
+    _attr_min_temp = OFF
+    _attr_max_temp = OPEN
     _attr_target_temperature_step = 0.5
     _enable_turn_on_off_backwards_compatibility = False
 
@@ -330,7 +378,36 @@ class SealedClimate(SealedEntity, ClimateEntity):
 
     @property
     def hvac_mode(self):
-        return {0: HVACMode.AUTO, 1: HVACMode.HEAT, 2: HVACMode.HEAT}.get(self.radio.values.get("mode"))
+        if not self.radio.fresh("flags"):
+            return None
+        mode = self.radio.values.get("mode")
+        if mode == 1 and self.native_target_temperature == OFF:
+            return HVACMode.OFF
+        return {0: HVACMode.AUTO, 1: HVACMode.HEAT, 2: HVACMode.HEAT}.get(mode)
+
+    @property
+    def hvac_action(self):
+        mode = self.hvac_mode
+        valve = self.radio.values.get("valve")
+        if mode is None or valve is None:
+            return None
+        if mode == HVACMode.OFF and valve == 0:
+            return HVACAction.OFF
+        return HVACAction.HEATING if valve > 0 else HVACAction.IDLE
+
+    @property
+    def preset_mode(self):
+        if not self.radio.fresh("flags"):
+            return None
+        if self.radio.values.get("boost"):
+            return PRESET_BOOST
+        if self.hvac_mode == HVACMode.HEAT and self.radio.values.get("mode") == 1 and self.native_target_temperature == OPEN:
+            return "Open"
+        for key, preset in (("eco_temperature", PRESET_ECO), ("comfort_temperature", PRESET_COMFORT)):
+            raw = self.radio.settings.get(key)
+            if raw is not None and raw / 2 == self.native_target_temperature:
+                return preset
+        return PRESET_NONE
 
     @property
     def native_current_temperature(self):
@@ -341,17 +418,56 @@ class SealedClimate(SealedEntity, ClimateEntity):
         return self.radio.values.get("target")
 
     async def async_set_temperature(self, **kwargs):
+        mode = kwargs.get(ATTR_HVAC_MODE)
+        if mode == HVACMode.OFF:
+            await self.async_turn_off()
+            return
+        if ATTR_TEMPERATURE not in kwargs and mode in (HVACMode.AUTO, HVACMode.HEAT):
+            await self.async_set_hvac_mode(mode)
+            return
         try:
-            value = encode_target(float(kwargs[ATTR_TEMPERATURE]))
+            target = float(kwargs[ATTR_TEMPERATURE])
+            value = encode_target(target)
         except (ValueError, TypeError, KeyError) as err:
             raise HomeAssistantError("Invalid Eqiva target temperature") from err
-        await self.radio.command(value, lambda reply: self.radio.status(reply) and reply[5] == value[1])
+        if mode in (HVACMode.AUTO, HVACMode.HEAT):
+            await self.radio.set_mode(int(mode == HVACMode.HEAT), target)
+        else:
+            await self.radio.command(value, lambda reply: self.radio.status(reply) and reply[5] == value[1])
 
     async def async_set_hvac_mode(self, hvac_mode):
-        if hvac_mode not in (HVACMode.AUTO, HVACMode.HEAT):
-            raise HomeAssistantError("Only Auto and Manual are supported")
-        mode = 1 if hvac_mode == HVACMode.HEAT else 0
-        await self.radio.command(bytes((0x40, mode << 6)), lambda reply: self.radio.status(reply) and (reply[2] & 3) == mode)
+        if hvac_mode == HVACMode.OFF:
+            await self.async_turn_off()
+        elif hvac_mode in (HVACMode.AUTO, HVACMode.HEAT):
+            target = None
+            if self.native_target_temperature in (OFF, OPEN):
+                raw = self.radio.settings.get("comfort_temperature", 42)
+                target = self.radio.resume_target or (raw / 2 if OFF < raw / 2 < OPEN else 21)
+            await self.radio.set_mode(int(hvac_mode == HVACMode.HEAT), target)
+        else:
+            raise HomeAssistantError("Unsupported Eqiva HVAC mode")
+
+    async def async_turn_on(self):
+        if self.hvac_mode == HVACMode.OFF:
+            await self.async_set_hvac_mode(HVACMode.HEAT)
+
+    async def async_turn_off(self):
+        await self.radio.set_mode(1, OFF)
+
+    async def async_set_preset_mode(self, preset_mode):
+        if preset_mode == PRESET_BOOST:
+            await self.radio.set_status_flag(0x45, "boost", 4, True)
+        elif preset_mode in (PRESET_COMFORT, PRESET_ECO):
+            await self.radio.apply_preset(f"{preset_mode}_temperature")
+        elif preset_mode == "Open":
+            await self.radio.set_mode(1, OPEN)
+        elif preset_mode == PRESET_NONE:
+            if self.radio.values.get("boost"):
+                await self.radio.set_status_flag(0x45, "boost", 4, False)
+            if self.native_target_temperature == OPEN and self.radio.values.get("mode") == 1:
+                await self.async_set_hvac_mode(HVACMode.HEAT)
+        else:
+            raise HomeAssistantError("Unsupported Eqiva preset")
 
 
 class SealedSensor(SealedEntity, SensorEntity):
