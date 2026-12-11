@@ -142,12 +142,20 @@ class OptionsFlowHandler(OptionsFlow):
         """Initialize options flow."""
         pass  # TEST (eq3-firmware-mod HA199): HA supplies config_entry itself
 
+    async def async_step_sealed_legend(self, user_input=None) -> FlowResult:
+        """Show the read-only reference, preserving existing options on close."""
+        if user_input is not None:
+            return self.async_create_entry(title="", data=dict(self.config_entry.options))
+        return self.async_show_form(
+            step_id="sealed_legend", data_schema=vol.Schema({}), last_step=True
+        )
+
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
     ) -> FlowResult:
         """Manage the options."""
         if CONF_BINDKEY in self.config_entry.data:
-            return self.async_abort(reason="sealed_no_options")
+            return await self.async_step_sealed_legend(user_input)
         if user_input is not None:
             return self.async_create_entry(title="", data=user_input)
 

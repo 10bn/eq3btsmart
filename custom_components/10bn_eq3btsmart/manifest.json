@@ -1,7 +1,7 @@
 {
   "domain": "10bn_eq3btsmart",
   "name": "eQ-3 Bluetooth Smart Thermostats (10bn)",
-  "documentation": "https://github.com/10bn/eq3btsmart",
+  "documentation": "https://github.com/10bn/eq3btsmart/blob/marketplace-pilot/docs/legend.md",
   "issue_tracker": "https://github.com/10bn/eq3btsmart/issues",
   "requirements": [
     "construct==2.10.70"
@@ -17,7 +17,7 @@
     "bleak",
     "eq3bt"
   ],
-  "version": "6.4.0-alpha.8",
+  "version": "6.4.0-alpha.9",
   "config_flow": true,
   "quality_scale": "platinum",
   "bluetooth": []

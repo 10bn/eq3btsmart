@@ -1,0 +1,10 @@
+{
+  "options": {
+    "step": {
+      "sealed_legend": {
+        "title": "Eqiva-Legende",
+        "description": "**Voreinstellungen:** Ohne ist nicht Aus. Boost öffnet das Ventil kurz. Eco/Komfort übernehmen gespeicherte Sollwerte. Open bedeutet ganz öffnen (30 °C manuell, ohne Timer). Abwesend startet mit 12 °C für 30 Tage.\n\n**Display valve opening:** Ventilöffnung als Prozentzahl in der Hauptanzeige. Bei mehreren aktiven Anzeigen wechseln sie sich ab.\n\n**Display valve opening in top bar:** Der obere Balken zeigt die Ventilöffnung statt des Wochenplans. Unabhängig von der Hauptanzeige.\n\n**Bluetooth advertising interval:** Zeit zwischen Funkmeldungen (0,5, 1 oder 2 s). Nach einem Neustart bei grauer Auswahl **Read Bluetooth advertising interval** drücken.\n\n**Bluetooth Link:** Zeigt eine gerade aktive Verbindung, keinen Verlauf. Sehr kurze Verbindungen können unbemerkt bleiben.\n\n**Valve opening:** Gemeldete Ventilöffnung, kein Sollwert. Nur beim Boost lässt sich die Position vorübergehend vorgeben.\n\n**Child lock:** Sperrt die Bedienung am Thermostat, nicht in Home Assistant.\n\n**Window open / Window control:** Das erste zeigt den gemeldeten Zustand; das zweite startet oder beendet die Absenkung.\n\n**Away until:** Bestätigtes Urlaubsende, wenn der Urlaub in Home Assistant gesetzt wurde.\n\n[Vollständige Legende](https://github.com/10bn/eq3btsmart/blob/marketplace-pilot/docs/legend.md)"
+      }
+    }
+  }
+}

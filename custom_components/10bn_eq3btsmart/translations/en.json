@@ -42,10 +42,11 @@
           "conf_stay_connected": "Keep bluetooth connection open",
           "conf_debug_mode": "Debug mode. Adds extra entities for debugging."
         }
+      },
+      "sealed_legend": {
+        "title": "Eqiva legend",
+        "description": "**Presets:** None is not Off. Boost opens the valve temporarily. Eco/Comfort use their saved setpoints. Open is the 30 °C manual setting, without a timer. Away defaults to 12 °C for 30 days.\n\n**Display valve opening:** Shows valve opening as a percentage on the main display. It rotates with other enabled screens.\n\n**Display valve opening in top bar:** The upper bar shows valve position instead of the weekly schedule. Independent of the main display.\n\n**Bluetooth advertising interval:** Time between broadcasts (0.5, 1 or 2 s). If it is grey after a restart, press **Read Bluetooth advertising interval**.\n\n**Bluetooth Link:** Current Bluetooth connection, not connection history. A brief command may not show up here.\n\n**Valve opening:** Measured position, not a setpoint. Only Boost offers a temporary valve-position setting.\n\n**Child lock:** Locks the controls on the thermostat, not Home Assistant.\n\n**Window open / Window control:** The first shows the reported state; the second starts or stops the setback.\n\n**Away until:** End time confirmed by the thermostat when vacation was set in Home Assistant.\n\n[Full legend](https://github.com/10bn/eq3btsmart/blob/marketplace-pilot/docs/legend.md)"
       }
-    },
-    "abort": {
-      "sealed_no_options": "The sealed connection selects an available Bluetooth proxy automatically. Legacy connection options only apply to unsealed entries."
     }
   }
 }

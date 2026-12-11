@@ -3,6 +3,8 @@
 
 # EQ3 Bluetooth Smart Thermostat
 
+**10bn fork:** [Legende für die verschlüsselte Integration](docs/legend.md). In Home Assistant auch unter **Konfigurieren** erreichbar.
+
 A modernized temporary replacement for the native Home Assistant component.
 
 [Home Assistant Forum Post](https://community.home-assistant.io/t/eq3-bt-smart-thermostat-working-with-v-2022-7/476620)
