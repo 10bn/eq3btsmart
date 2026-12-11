@@ -14,6 +14,7 @@ from homeassistant.components import bluetooth
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass, BinarySensorEntity
 from homeassistant.components.climate import (
     ATTR_HVAC_MODE,
+    PRESET_AWAY,
     PRESET_BOOST,
     PRESET_COMFORT,
     PRESET_ECO,
@@ -31,10 +32,12 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import CONNECTION_BLUETOOTH
 from homeassistant.helpers.entity import DeviceInfo, EntityCategory
 from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
 from .sealed_protocol import BTHOME, REPLY, WRITE, advertisement, command_frames, encode_target, reply_part
-from .card_ops import OFF, OPEN, decode_device_info
+from .card_ops import OFF, OPEN, decode_device_info, holiday_fields
 from .setting_ops import DAYS, decode_schedule, encode_schedule, unpack_settings, write_setting
 
 CONF_BINDKEY = "bindkey"
@@ -45,7 +48,7 @@ _LOGGER = logging.getLogger(__name__)
 class SealedThermostat:
     """One advertisement receiver, and at most one active command at a time."""
 
-    def __init__(self, hass, mac: str, name: str, key: bytes):
+    def __init__(self, hass, mac: str, name: str, key: bytes, entry_id: str):
         self.hass = hass
         self.mac = mac.upper()
         self.name = name
@@ -57,6 +60,9 @@ class SealedThermostat:
         self._listeners = set()
         self._writes = asyncio.Lock()
         self.resume_target = None
+        self.away_until = None
+        self.entry_id = entry_id
+        self.away_storage = Store(hass, 1, f"{DOMAIN}.away.{entry_id}")
         self.settings = {}
         self.schedules = {}
         self._discovery_read_started = False
@@ -71,6 +77,11 @@ class SealedThermostat:
             manufacturer="eQ-3",
             model="Eqiva (sealed)",
         )
+
+    async def restore_away_deadline(self):
+        data = await self.away_storage.async_load()
+        if data and (end := dt_util.parse_datetime(data.get("end", ""))) and end > dt_util.now():
+            self.away_until = end
 
     def start(self):
         stop_scanner = bluetooth.async_register_callback(
@@ -120,6 +131,9 @@ class SealedThermostat:
         if group not in ("numbers", "flags"):
             return
         self.values.update(values)
+        if group == "flags" and values.get("mode") != 2 and self.away_until is not None:
+            self.away_until = None
+            self._save_away_deadline()
         target = values.get("target")
         if target is not None and OFF < target < OPEN:
             self.resume_target = target
@@ -228,7 +242,10 @@ class SealedThermostat:
         self.settings.update(await self.transaction(self._read_settings))
         self._publish()
         registry = dr.async_get(self.hass)
-        device = registry.async_get_device(identifiers={(DOMAIN, self.mac)})
+        if hasattr(registry, "async_get_device_by_identifier"):
+            device = registry.async_get_device_by_identifier((DOMAIN, self.mac), self.entry_id)
+        else:
+            device = registry.async_get_device(identifiers={(DOMAIN, self.mac)})
         if device is not None and (not device.sw_version or not device.serial_number):
             try:
                 reply = await self.command(b"\x00", lambda r: decode_device_info(r) is not None)
@@ -255,6 +272,62 @@ class SealedThermostat:
             lambda r: self.status(r) and (r[2] & 3) == mode
             and (not temp_byte or r[5] == temp_byte),
         )
+
+    def _save_away_deadline(self):
+        self.away_storage.async_delay_save(
+            lambda: {"end": self.away_until.isoformat() if self.away_until else ""}, 1,
+        )
+
+    async def set_away_until(self, deadline, temperature=12):
+        local = dt_util.as_local(deadline) if deadline.tzinfo else deadline.replace(tzinfo=dt_util.DEFAULT_TIME_ZONE)
+        end = local.replace(minute=local.minute // 30 * 30, second=0, microsecond=0)
+        if end < local:
+            end += timedelta(minutes=30)
+        utc = dt_util.as_utc(end)
+        if (utc <= dt_util.utcnow() or dt_util.as_local(utc).replace(tzinfo=None) != end.replace(tzinfo=None)
+            or end.replace(fold=0).utcoffset() != end.replace(fold=1).utcoffset()):
+            raise HomeAssistantError("Choose a future, unambiguous half-hour in local time")
+        try:
+            date_bytes = holiday_fields(end)
+            temp = encode_target(float(temperature))[1]
+        except (ValueError, TypeError) as err:
+            raise HomeAssistantError("Invalid holiday deadline or temperature") from err
+        if not self.fresh("flags") or self.values.get("mode") not in (0, 1, 2):
+            raise HomeAssistantError("No current Eqiva operating mode")
+        before_mode = self.values["mode"]
+        before_temp = encode_target(self.values["target"])[1]
+        previous = self.away_until
+
+        async def change(send):
+            try:
+                async with asyncio.timeout(10):
+                    reply = await send(
+                        bytes((0x40, 0x80 | temp)) + date_bytes,
+                        lambda r: self.status(r) and (r[2] & 3) == 2 and r[5] == temp,
+                    )
+                if reply[6:10] != date_bytes:
+                    raise ValueError("Thermostat did not confirm the requested end date")
+            except Exception:
+                # Restore the prior configuration if a command was sent but not confirmed.
+                if before_mode == 2 and previous is not None:
+                    restore = bytes((0x40, 0x80 | before_temp)) + holiday_fields(dt_util.as_local(previous))
+                else:
+                    restore = bytes((0x40, (before_mode if before_mode != 2 else 1) << 6 | before_temp))
+                async with asyncio.timeout(10):
+                    await send(restore, lambda r: self.status(r) and r[5] == before_temp
+                               and (r[2] & 3) == restore[1] >> 6 and (len(restore) == 2 or r[6:10] == restore[2:]))
+                raise
+
+        # Do not replace an externally configured holiday if we cannot restore it.
+        if before_mode == 2 and previous is None:
+            raise HomeAssistantError("Current vacation deadline unknown; switch to Auto or Manual first")
+        await self.transaction(change)
+        self.away_until = utc
+        self._save_away_deadline()
+        self._publish()
+
+    async def start_away(self):
+        await self.set_away_until(dt_util.now() + timedelta(days=30), 12)
 
     async def set_setting(self, key, value, bit=None):
         async def change(send):
@@ -363,7 +436,7 @@ class SealedClimate(SealedEntity, ClimateEntity):
     _attr_name = None
     _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_hvac_modes = [HVACMode.AUTO, HVACMode.HEAT, HVACMode.OFF]
-    _attr_preset_modes = [PRESET_NONE, PRESET_BOOST, PRESET_ECO, PRESET_COMFORT, "Open"]
+    _attr_preset_modes = [PRESET_NONE, PRESET_BOOST, PRESET_ECO, PRESET_COMFORT, "Open", PRESET_AWAY]
     _attr_supported_features = (
         ClimateEntityFeature.TARGET_TEMPERATURE | ClimateEntityFeature.PRESET_MODE
         | ClimateEntityFeature.TURN_ON | ClimateEntityFeature.TURN_OFF
@@ -401,6 +474,8 @@ class SealedClimate(SealedEntity, ClimateEntity):
             return None
         if self.radio.values.get("boost"):
             return PRESET_BOOST
+        if self.radio.values.get("mode") == 2:
+            return PRESET_AWAY
         if self.hvac_mode == HVACMode.HEAT and self.radio.values.get("mode") == 1 and self.native_target_temperature == OPEN:
             return "Open"
         for key, preset in (("eco_temperature", PRESET_ECO), ("comfort_temperature", PRESET_COMFORT)):
@@ -459,12 +534,16 @@ class SealedClimate(SealedEntity, ClimateEntity):
             await self.radio.set_status_flag(0x45, "boost", 4, True)
         elif preset_mode in (PRESET_COMFORT, PRESET_ECO):
             await self.radio.apply_preset(f"{preset_mode}_temperature")
+        elif preset_mode == PRESET_AWAY:
+            await self.radio.start_away()
         elif preset_mode == "Open":
             await self.radio.set_mode(1, OPEN)
         elif preset_mode == PRESET_NONE:
             if self.radio.values.get("boost"):
                 await self.radio.set_status_flag(0x45, "boost", 4, False)
-            if self.native_target_temperature == OPEN and self.radio.values.get("mode") == 1:
+            if self.radio.values.get("mode") == 2:
+                await self.async_set_hvac_mode(HVACMode.AUTO)
+            elif self.native_target_temperature == OPEN and self.radio.values.get("mode") == 1:
                 await self.async_set_hvac_mode(HVACMode.HEAT)
         else:
             raise HomeAssistantError("Unsupported Eqiva preset")

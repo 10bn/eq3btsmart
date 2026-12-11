@@ -32,6 +32,14 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     eq3 = hass.data[DOMAIN][config_entry.entry_id]
+    platform = entity_platform.async_get_current_platform()
+
+    platform.async_register_entity_service(
+        "set_away_until",
+        cv.make_entity_service_schema(SET_AWAY_UNTIL_SCHEMA),
+        "set_away_until",
+    )
+
     if isinstance(eq3, SealedThermostat):
         async_add_entities(switches(eq3))
         return
@@ -46,13 +54,6 @@ async def async_setup_entry(
         new_devices = [ConnectionSwitch(eq3)]
         async_add_entities(new_devices)
 
-    platform = entity_platform.async_get_current_platform()
-
-    platform.async_register_entity_service(
-        "set_away_until",
-        cv.make_entity_service_schema(SET_AWAY_UNTIL_SCHEMA),
-        "set_away_until",
-    )
 
 
 class Base(SwitchEntity):

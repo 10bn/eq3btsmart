@@ -2,7 +2,7 @@ import asyncio
 import json
 import logging
 
-from homeassistant.components.sensor import SensorEntity
+from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
@@ -10,7 +10,7 @@ from homeassistant.helpers.device_registry import format_mac
 from homeassistant.helpers.entity import DeviceInfo, EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
-from .sealed import SealedThermostat, numeric_entities
+from .sealed import SealedEntity, SealedThermostat, numeric_entities
 from .const import CONF_DEBUG_MODE, DOMAIN
 from .python_eq3bt.eq3bt.eq3btsmart import Thermostat
 
@@ -25,7 +25,7 @@ async def async_setup_entry(
     """Add sensors for passed config_entry in HA."""
     eq3 = hass.data[DOMAIN][config_entry.entry_id]
     if isinstance(eq3, SealedThermostat):
-        async_add_entities(numeric_entities(eq3))
+        async_add_entities([*numeric_entities(eq3), SealedAwayEnd(eq3)])
         return
     debug_mode = config_entry.options.get(CONF_DEBUG_MODE, False)
 
@@ -44,6 +44,22 @@ async def async_setup_entry(
             PathSensor(eq3),
         ]
         async_add_entities(new_devices)
+
+
+class SealedAwayEnd(SealedEntity, SensorEntity):
+    _attr_name = "Away until"
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+
+    def __init__(self, radio):
+        super().__init__(radio, "away_until", "flags")
+
+    @property
+    def available(self):
+        return self.radio.fresh("flags")
+
+    @property
+    def native_value(self):
+        return self.radio.away_until if self.radio.values.get("mode") == 2 else None
 
 
 class Base(SensorEntity):

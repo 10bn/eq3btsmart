@@ -194,8 +194,33 @@ def numbers(radio):
     )]
 
 
+class SealedAwaySwitch(SealedEntity, SwitchEntity):
+    _attr_name = "Away"
+
+    def __init__(self, radio):
+        super().__init__(radio, "away_control", "flags")
+
+    @property
+    def available(self):
+        return self.radio.fresh("flags")
+
+    @property
+    def is_on(self):
+        return self.radio.values.get("mode") == 2
+
+    async def async_turn_on(self, **kwargs):
+        await self.radio.start_away()
+
+    async def async_turn_off(self, **kwargs):
+        await self.radio.set_mode(0)
+
+    async def set_away_until(self, away_until, temperature):
+        await self.radio.set_away_until(away_until, temperature)
+
+
 def switches(radio):
     return [
+        SealedAwaySwitch(radio),
         StatusSwitch(radio, "boost", "Boost control"),
         StatusSwitch(radio, "window_open", "Window control"),
         SettingSwitch(radio, "auto_window"),

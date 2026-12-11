@@ -48,9 +48,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     if CONF_BINDKEY in entry.data:
         radio = SealedThermostat(
-            hass, entry.data["mac"], entry.data["name"], parse_key(entry.data[CONF_BINDKEY])
+            hass, entry.data["mac"], entry.data["name"], parse_key(entry.data[CONF_BINDKEY]), entry.entry_id
         )
         hass.data.setdefault(DOMAIN, {})[entry.entry_id] = radio
+        await radio.restore_away_deadline()
         entry.async_on_unload(radio.start())
         await hass.config_entries.async_forward_entry_setups(entry, SEALED_PLATFORMS)
         return True

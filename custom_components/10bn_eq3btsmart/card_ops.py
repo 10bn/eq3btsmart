@@ -14,3 +14,10 @@ def decode_device_info(reply):
     if len(serial) < 6 or not all(32 <= n <= 126 for n in serial):
         return None
     return f"{reply[1] / 100:.2f}", serial.decode("ascii").strip()
+
+
+def holiday_fields(end):
+    """Encode the device's local half-hour deadline (year 2000–2099)."""
+    if not 2000 <= end.year <= 2099 or end.minute not in (0, 30) or end.second or end.microsecond:
+        raise ValueError("Holiday deadlines use local half-hour slots in 2000–2099")
+    return bytes((end.day, end.year - 2000, end.hour * 2 + end.minute // 30, end.month))
