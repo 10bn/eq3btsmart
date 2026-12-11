@@ -1,3 +1,4 @@
+from .sealed import SealedThermostat, flag_entities
 from .const import CONF_DEBUG_MODE, DOMAIN
 import json
 import logging
@@ -21,6 +22,9 @@ async def async_setup_entry(
 ) -> None:
     """Add sensors for passed config_entry in HA."""
     eq3 = hass.data[DOMAIN][config_entry.entry_id]
+    if isinstance(eq3, SealedThermostat):
+        async_add_entities(flag_entities(eq3))
+        return
     debug_mode = config_entry.options.get(CONF_DEBUG_MODE, False)
     new_devices = [
         BatterySensor(eq3),

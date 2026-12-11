@@ -9,6 +9,8 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 
 from . import config_flow
+from .sealed import CONF_BINDKEY, SealedThermostat
+from .sealed_protocol import parse_key
 from .python_eq3bt import eq3bt as eq3  # pylint: disable=import-error
 from .const import (
     CONF_ADAPTER,
@@ -28,6 +30,8 @@ PLATFORMS = [
     Platform.NUMBER,
 ]
 
+SEALED_PLATFORMS = [Platform.CLIMATE, Platform.SENSOR, Platform.BINARY_SENSOR]
+
 _LOGGER = logging.getLogger(__name__)
 
 # based on https://github.com/home-assistant/example-custom-config/tree/master/custom_components/detailed_hello_world_push
@@ -38,6 +42,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     # Store an instance of the "connecting" class that does the work of speaking
     # with your actual devices.
+
+    if CONF_BINDKEY in entry.data:
+        radio = SealedThermostat(
+            hass, entry.data["mac"], entry.data["name"], parse_key(entry.data[CONF_BINDKEY])
+        )
+        hass.data.setdefault(DOMAIN, {})[entry.entry_id] = radio
+        entry.async_on_unload(radio.start())
+        await hass.config_entries.async_forward_entry_setups(entry, SEALED_PLATFORMS)
+        return True
 
     thermostat = Thermostat(
         mac=entry.data["mac"],
@@ -62,10 +75,15 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # This is called when an entry/configured device is to be removed. The class
     # needs to unload itself, and remove callbacks. See the classes for further
     # details
-    unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    thermostat = hass.data[DOMAIN][entry.entry_id]
+    sealed = isinstance(thermostat, SealedThermostat)
+    unload_ok = await hass.config_entries.async_unload_platforms(
+        entry, SEALED_PLATFORMS if sealed else PLATFORMS
+    )
     if unload_ok:
-        thermostat = hass.data[DOMAIN].pop(entry.entry_id)
-        thermostat.shutdown()
+        hass.data[DOMAIN].pop(entry.entry_id)
+        if not sealed:
+            thermostat.shutdown()
     return unload_ok
 
 

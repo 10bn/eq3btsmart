@@ -120,3 +120,27 @@ Most notably, you can select a specific bluetooth adapter, or limit to local one
 This is heavily based on https://github.com/rytilahti/python-eq3bt and https://github.com/home-assistant/core/tree/dev/homeassistant/components/eq3btsmart and it should ideally be two PRs instead.
 Unfortunately, the changes go too deep and remove support for the CLI and other backends.
 Therefore, here's a self contained custom component instead.
+
+## Experimental: Eqiva 2.x sealed control
+
+When adding a device manually, enter its already-provisioned 32-character
+hexadecimal **Eqiva sealed encryption key**. Leave this field blank to keep the
+classic behavior. Do not remove the thermostat's existing PIN or pairing.
+This integration neither provisions nor rotates keys.
+
+The sealed entry passively authenticates the Eqiva BTHome packets. It exposes
+room temperature, target, valve opening, battery voltage and signal strength
+as separate sensors, plus operating mode, window, low battery, boost, child
+lock and Bluetooth link status. It opens a short, authenticated connection
+to change the setpoint or switch between Auto and Manual. Home Assistant
+selects a connectable Bluetooth adapter. The link closes after the command;
+there is no unencrypted fallback.
+
+Sealed mode does not write valve percentage, schedules, the clock or firmware.
+Keep the original integration available until the pilot has been checked and
+avoid operating a single head from two integrations at once.
+
+Wire format: [dbuezas/eq3-custom-fw, section 6](https://github.com/dbuezas/eq3-custom-fw/blob/13db4246ce3c331770c6116430ffb9c042d78f30/PROTOCOL.md#6-the-encrypted-channel).
+Run protocol tests using `python -m unittest discover -s tests` with
+`cryptography` installed. Set `EQIVA_UPSTREAM_FIXTURES` to the firmware repo's
+`webapp/src/device` directory to compare against the published firmware fixtures.

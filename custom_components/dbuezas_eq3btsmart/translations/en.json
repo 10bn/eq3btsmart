@@ -4,7 +4,9 @@
       "already_configured": "Device is already configured"
     },
     "error": {
-      "cannot_connect": "Failed to connect"
+      "cannot_connect": "Failed to connect",
+      "invalid_mac": "Enter a valid Bluetooth MAC address.",
+      "invalid_bindkey": "Enter a 128-bit key as 32 hexadecimal characters."
     },
     "flow_title": "{name} [{mac}] {rssi}dB",
     "step": {
@@ -12,8 +14,10 @@
         "title": "Fill in your EQ3 information",
         "data": {
           "name": "Name given to the thermostat",
-          "mac": "MAC address"
-        }
+          "mac": "MAC address",
+          "bindkey": "Eqiva sealed encryption key (optional)"
+        },
+        "description": "Leave the key blank for a stock or paired-only head. For a sealed thermostat, enter its already-provisioned 128-bit encryption key."
       },
       "init": {
         "title": "Fill in your EQ3 information",
@@ -39,6 +43,9 @@
           "conf_debug_mode": "Debug mode. Adds extra entities for debugging."
         }
       }
+    },
+    "abort": {
+      "sealed_no_options": "The sealed connection selects an available Bluetooth proxy automatically. Legacy connection options only apply to unsealed entries."
     }
   }
 }

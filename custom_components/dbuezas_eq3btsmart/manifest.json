@@ -3,17 +3,34 @@
   "name": "eQ-3 Bluetooth Smart Thermostats (dbuezas)",
   "documentation": "https://github.com/dbuezas/eq3btsmart",
   "issue_tracker": "https://github.com/dbuezas/eq3btsmart/issues",
-  "requirements": ["construct==2.10.70"],
-  "dependencies": ["bluetooth"],
-  "codeowners": ["@dbuezas", "@rytilahti", "@lkempf"],
+  "requirements": [
+    "construct==2.10.70"
+  ],
+  "dependencies": [
+    "bluetooth"
+  ],
+  "codeowners": [
+    "@dbuezas",
+    "@rytilahti",
+    "@lkempf"
+  ],
   "iot_class": "local_polling",
-  "loggers": ["bleak", "eq3bt"],
-  "version": "6.4.0-alpha.3",
+  "loggers": [
+    "bleak",
+    "eq3bt"
+  ],
+  "version": "6.4.0-alpha.4",
   "config_flow": true,
   "quality_scale": "platinum",
   "bluetooth": [
-    { "local_name": "CC-RT-BLE" },
-    { "local_name": "CC-RT-M-BLE" },
-    { "local_name": "eQ3-*" }
+    {
+      "local_name": "CC-RT-BLE"
+    },
+    {
+      "local_name": "CC-RT-M-BLE"
+    },
+    {
+      "local_name": "eQ3-*"
+    }
   ]
 }

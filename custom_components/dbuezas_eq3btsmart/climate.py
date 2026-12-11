@@ -29,6 +29,7 @@ from homeassistant.helpers.entity import DeviceInfo, EntityPlatformState
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.event import async_call_later, async_track_state_change_event
 
+from .sealed import SealedClimate, SealedThermostat
 from .const import (
     CONF_CURRENT_TEMP_SELECTOR,
     CONF_EXTERNAL_TEMP_SENSOR,
@@ -61,6 +62,9 @@ async def async_setup_entry(
 ) -> None:
     """Add cover for passed entry in HA."""
     eq3 = hass.data[DOMAIN][config_entry.entry_id]
+    if isinstance(eq3, SealedThermostat):
+        async_add_entities([SealedClimate(eq3)])
+        return
 
     new_entities = [
         EQ3Climate(
