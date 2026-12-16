@@ -147,6 +147,14 @@ as `06:00=17; 22:00=21; 24:00=17` (up to seven periods, 10-minute grid).
 An explicit window-open command requires a nonzero timer. The boost valve
 percentage applies only while Boost is running. It isn't a continuous valve override.
 
+After startup the first authenticated measurement enables display of the last
+confirmed configuration. The integration reads settings and the advertising
+interval one thermostat at a time, with a two-second gap. Failed background
+reads retry after 30 seconds, 2 minutes, 10 minutes and then every 30 minutes
+while measurements are fresh. The settings_source attribute shows cache or
+device. Offline controls stay unavailable. The cache supplies no telemetry,
+setpoints or weekly schedules. Changes still use live read-back.
+
 Configuration does not expose firmware flashing, key/PIN management,
 resets, turning off Bluetooth or BTHome, raw device internals, or the
 unverified holiday-end setter. The advertised Bluetooth name remains

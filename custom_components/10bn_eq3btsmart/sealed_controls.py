@@ -45,7 +45,17 @@ class SettingEntity(SealedEntity):
 
     @property
     def available(self):
-        return self.radio.fresh("numbers") and self.setting in self.radio.settings
+        return self.radio.fresh("numbers") and self.raw_value is not None
+
+    @property
+    def raw_value(self):
+        return self.radio.settings.get(self.setting, self.radio.cached_settings.get(self.setting))
+
+    @property
+    def extra_state_attributes(self):
+        if self.raw_value is None:
+            return {}
+        return {"settings_source": "device" if self.setting in self.radio.settings else "cache"}
 
 
 class SettingNumber(SettingEntity, NumberEntity):
@@ -61,7 +71,7 @@ class SettingNumber(SettingEntity, NumberEntity):
 
     @property
     def native_value(self):
-        raw = self.radio.settings.get(self.setting)
+        raw = self.raw_value
         return SETTINGS[self.setting].decode(raw) if raw is not None else None
 
     async def async_set_native_value(self, value):
@@ -75,7 +85,7 @@ class SettingSwitch(SettingEntity, SwitchEntity):
 
     @property
     def is_on(self):
-        raw = self.radio.settings.get(self.setting)
+        raw = self.raw_value
         if raw is None:
             return None
         return bool(raw if self.bit is None else raw & self.bit)
@@ -122,28 +132,22 @@ class DescaleSelect(SettingEntity, SelectEntity):
 
     @property
     def current_option(self):
-        raw = self.radio.settings.get(self.setting)
+        raw = self.raw_value
         return self.options[raw] if raw in range(len(self.options)) else None
 
     async def async_select_option(self, option):
         await self.radio.set_setting(self.setting, self.options.index(option))
 
 
-class AdvertInterval(SealedEntity, SelectEntity):
-    _attr_name = "Bluetooth advertising interval"
-    _attr_entity_category = EntityCategory.CONFIG
+class AdvertInterval(SettingEntity, SelectEntity):
     _attr_options = ["0.5 s", "1 s", "2 s"]
 
-    def __init__(self,radio):
-        super().__init__(radio, "advert_interval", "numbers")
-
-    @property
-    def available(self):
-        return self.radio.fresh("numbers") and "advert_interval" in self.radio.settings
+    def __init__(self, radio):
+        super().__init__(radio, "advert_interval", title="Bluetooth advertising interval")
 
     @property
     def current_option(self):
-        val = self.radio.settings.get("advert_interval")
+        val = self.raw_value
         return self.options[val - 1] if val in (1,2,3) else None
 
     async def async_select_option(self, option):

@@ -16,7 +16,7 @@ In Home Assistant: **Einstellungen → Geräte & Dienste → eQ-3 Bluetooth Smar
 | --- | --- |
 | **Display valve opening** | Die Hauptanzeige des Thermostats zeigt die aktuelle Ventilöffnung als Prozentzahl. Sind weitere Hauptanzeigen aktiv, wechseln sich diese ab. |
 | **Display valve opening in top bar** | Der obere Balken zeigt die aktuelle Ventilöffnung statt des Wochenplans. Das ist unabhängig von der Prozentanzeige in der Mitte. |
-| **Bluetooth advertising interval** | Zeit zwischen den Funkmeldungen: 0,5 s, 1 s oder 2 s. Ist die Auswahl nach einem Neustart grau, zuerst **Read Bluetooth advertising interval** drücken. Das liest nur aus. |
+| **Bluetooth advertising interval** | Abstand der Funkmeldungen (0,5 s, 1 s oder 2 s). Home Assistant liest ihn nach einem Neustart automatisch aus. **Read Bluetooth advertising interval** startet eine zusätzliche Abfrage. |
 | **Bluetooth Link** | Der Thermostat meldet, dass gerade eine Bluetooth-Verbindung aktiv ist. Eine kurze Verbindung kann zwischen zwei Meldungen liegen und unsichtbar bleiben. |
 | **Valve opening** | Gemeldete Ventilöffnung, kein dauerhafter Sollwert. Unter **Boost valve opening** lässt sich die Öffnung für einen zeitbegrenzten Boost einstellen. |
 | **Child lock** | Sperrt die Bedienung am Thermostat. Die Steuerung über Home Assistant bleibt möglich. |

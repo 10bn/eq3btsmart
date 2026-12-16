@@ -38,11 +38,18 @@ from homeassistant.util import dt as dt_util
 from .const import DOMAIN
 from .sealed_protocol import BTHOME, REPLY, WRITE, advertisement, command_frames, encode_target, reply_part
 from .card_ops import OFF, OPEN, decode_device_info, holiday_fields
-from .setting_ops import DAYS, decode_schedule, encode_schedule, unpack_settings, write_setting
+from .setting_ops import DAYS, KEYS, decode_schedule, encode_schedule, unpack_settings, write_setting
 
 CONF_BINDKEY = "bindkey"
 FRESH_SECONDS = 90
+SETTINGS_GAP = 2
+SETTINGS_RETRIES = (30, 120, 600, 1800)
 _LOGGER = logging.getLogger(__name__)
+
+
+def settings_store(hass, entry_id):
+    """Keep only configuration bytes, separate from the key and live measurements."""
+    return Store(hass, 1, f"{DOMAIN}.settings.{entry_id}", atomic_writes=True)
 
 
 class SealedThermostat:
@@ -64,8 +71,11 @@ class SealedThermostat:
         self.entry_id = entry_id
         self.away_storage = Store(hass, 1, f"{DOMAIN}.away.{entry_id}")
         self.settings = {}
+        self.cached_settings = {}
+        self._settings_store = settings_store(hass, entry_id)
+        self._save_lock = asyncio.Lock()
+        self._settings_queue = hass.data.setdefault(f"{DOMAIN}_settings_queue", asyncio.Lock())
         self.schedules = {}
-        self._discovery_read_started = False
         self._startup_task = None
 
     @property
@@ -82,6 +92,38 @@ class SealedThermostat:
         data = await self.away_storage.async_load()
         if data and (end := dt_util.parse_datetime(data.get("end", ""))) and end > dt_util.now():
             self.away_until = end
+
+    async def restore_settings(self):
+        """Restore display values only. Control decisions use self.settings exclusively."""
+        try:
+            data = await self._settings_store.async_load()
+        except (HomeAssistantError, OSError, ValueError):
+            _LOGGER.warning("Could not load Eqiva settings cache for %s", self.name)
+            return
+        if not isinstance(data, dict) or data.get("mac") != self.mac:
+            return
+        raw = data.get("settings")
+        if not isinstance(raw, dict):
+            return
+        if all(type(raw.get(k)) is int and 0 <= raw[k] <= 255 for k in KEYS):
+            self.cached_settings.update({k: raw[k] for k in KEYS})
+        interval = raw.get("advert_interval")
+        if type(interval) is int and interval in (1, 2, 3):
+            self.cached_settings["advert_interval"] = interval
+
+    async def _record_settings(self, values):
+        self.settings.update(values)
+        self._publish()
+        async with self._save_lock:
+            snapshot = self.cached_settings | self.settings
+            if snapshot == self.cached_settings:
+                return
+            try:
+                await self._settings_store.async_save({"mac": self.mac, "settings": snapshot})
+            except (HomeAssistantError, OSError):
+                _LOGGER.warning("Could not save Eqiva settings cache for %s", self.name)
+            else:
+                self.cached_settings = snapshot
 
     def start(self):
         stop_scanner = bluetooth.async_register_callback(
@@ -141,19 +183,34 @@ class SealedThermostat:
         self.source = data.source
         self._last_seen[group] = monotonic()
         self._publish()
-        if group == "numbers" and not self._discovery_read_started:
-            self._discovery_read_started = True
+        if (group == "numbers" and self._needs_settings()
+                and (self._startup_task is None or self._startup_task.done())):
             self._startup_task = self.hass.async_create_background_task(
                 self._load_initial_settings(), "Eqiva initial settings",
             )
 
+    def _needs_settings(self):
+        return "advert_interval" not in self.settings or not all(k in self.settings for k in KEYS)
+
     async def _load_initial_settings(self):
-        # Do not all connect at the same instant during a Home Assistant boot.
-        await asyncio.sleep(2 + int(self.mac[-2:], 16) % 8)
-        try:
-            await self.refresh_settings()
-        except HomeAssistantError as err:
-            _LOGGER.debug("Initial Eqiva settings not read: %s", err)
+        """Serialize discovery only. Manual commands never wait on other thermostats."""
+        attempt = 0
+        while self._needs_settings() and self.fresh("numbers"):
+            async with self._settings_queue:
+                await asyncio.sleep(SETTINGS_GAP)
+                if not self.fresh("numbers") or not self._needs_settings():
+                    return  # A later authenticated measurement can restart discovery.
+                try:
+                    if not all(k in self.settings for k in KEYS):
+                        await self.refresh_settings(include_interval=True)
+                    else:
+                        await self.set_advert_interval()
+                except HomeAssistantError as err:
+                    _LOGGER.debug("Eqiva settings read failed for %s: %s", self.name, err)
+            if self._needs_settings():
+                delay = SETTINGS_RETRIES[min(attempt, len(SETTINGS_RETRIES) - 1)]
+                attempt += 1
+                await asyncio.sleep(delay)
 
     async def command(self, value: bytes, validator):
         async def change(send):
@@ -238,9 +295,25 @@ class SealedThermostat:
     async def _read_settings(send):
         return unpack_settings(await send(b"\x16", lambda r: len(r) == 15 and r[:2] == b"\x01\x16"))
 
-    async def refresh_settings(self):
-        self.settings.update(await self.transaction(self._read_settings))
-        self._publish()
+    @staticmethod
+    async def _read_interval(send):
+        reply = await send(
+            b"\x22\x00", lambda r: len(r) >= 3 and r[:2] == b"\x01\x22" and r[2] in (1, 2, 3)
+        )
+        return reply[2]
+
+    async def refresh_settings(self, *, include_interval=False):
+        async def read(send):
+            values = await self._read_settings(send)
+            if include_interval and "advert_interval" not in self.settings:
+                try:
+                    values["advert_interval"] = await self._read_interval(send)
+                except Exception as err:
+                    # Preserve the complete settings reply even if the second read fails.
+                    _LOGGER.debug("Eqiva interval read failed for %s (%s)", self.name, type(err).__name__)
+            return values
+
+        await self._record_settings(await self.transaction(read))
         registry = dr.async_get(self.hass)
         if hasattr(registry, "async_get_device_by_identifier"):
             device = registry.async_get_device_by_identifier((DOMAIN, self.mac), self.entry_id)
@@ -262,8 +335,7 @@ class SealedThermostat:
             await send(command, lambda r: self.status(r) and r[5] == settings[key])
             return settings
 
-        self.settings.update(await self.transaction(change))
-        self._publish()
+        await self._record_settings(await self.transaction(change))
 
     async def set_mode(self, mode, target=None):
         temp_byte = encode_target(target)[1] if target is not None else 0
@@ -341,8 +413,7 @@ class SealedThermostat:
                 raise ValueError("Setting was not confirmed on device")
             return after
 
-        self.settings.update(await self.transaction(change))
-        self._publish()
+        await self._record_settings(await self.transaction(change))
 
     async def set_advert_interval(self, selection=0):
         if selection not in (0, 1, 2, 3):
@@ -350,12 +421,11 @@ class SealedThermostat:
         async def change(send):
             if selection:
                 await send(bytes((0x22, selection)), lambda r:len(r) >= 3 and r[:2] == b"\x01\x22" and r[2] == selection)
-            reply = await send(b"\x22\x00", lambda r:len(r) >= 3 and r[:2] == b"\x01\x22" and r[2] in (1, 2, 3))
-            if selection and reply[2] != selection:
+            interval = await self._read_interval(send)
+            if selection and interval != selection:
                 raise ValueError("Advertising interval was not confirmed")
-            return reply[2]
-        self.settings["advert_interval"] = await self.transaction(change)
-        self._publish()
+            return interval
+        await self._record_settings({"advert_interval": await self.transaction(change)})
 
     async def set_status_flag(self, opcode, key, mask, enabled):
         command = bytes((opcode, int(enabled), 0)) if opcode == 0x80 else bytes((opcode, int(enabled)))

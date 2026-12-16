@@ -9,7 +9,7 @@ from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 
 from . import config_flow
-from .sealed import CONF_BINDKEY, SealedThermostat
+from .sealed import CONF_BINDKEY, SealedThermostat, settings_store
 from .sealed_protocol import parse_key
 from .python_eq3bt import eq3bt as eq3  # pylint: disable=import-error
 from .const import (
@@ -52,6 +52,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         )
         hass.data.setdefault(DOMAIN, {})[entry.entry_id] = radio
         await radio.restore_away_deadline()
+        await radio.restore_settings()
         entry.async_on_unload(radio.start())
         await hass.config_entries.async_forward_entry_setups(entry, SEALED_PLATFORMS)
         return True
@@ -89,6 +90,12 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         if not sealed:
             thermostat.shutdown()
     return unload_ok
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Discard cached configuration when the sealed device is removed."""
+    if CONF_BINDKEY in entry.data:
+        await settings_store(hass, entry.entry_id).async_remove()
 
 
 async def update_listener(hass: HomeAssistant, entry: ConfigEntry) -> None:
